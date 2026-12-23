@@ -273,6 +273,15 @@ details.tv summary{cursor:pointer;font-weight:700;font-size:13px;color:var(--blu
 .mini i{display:block;height:7px;border-radius:4px;min-width:2px}
 .bar-fill.green{background:linear-gradient(90deg,#15803d,#22a35a)}
 .bar-fill.amber{background:linear-gradient(90deg,#b45309,#d97706)}
+/* accessories */
+.step{display:inline-flex;align-items:center;gap:6px}
+.step button{width:34px;height:34px;border:1px solid var(--border);border-radius:9px;background:#fff;font-weight:700;font-size:17px;line-height:1;cursor:pointer}
+.step button:hover:not(:disabled){background:var(--light)}
+.step button:disabled{opacity:.35;cursor:default}
+.step b{min-width:30px;text-align:center}
+table.tbl tr.acc-grp td,table.tbl tr.acc-grp:hover td{background:var(--light);font-weight:700;padding:9px 10px}
+#aTable table.tbl td{vertical-align:middle}
+
 /* units */
 .cam .units{margin-top:8px}
 .u{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 0;border-top:1px solid var(--border);font-size:13px}
@@ -331,6 +340,7 @@ table.cal tr.grp > *{border-top:2px solid #cfd8e6}
         <button class="tab-btn" data-act="tab" data-tab="sales">Sales</button>
         <button class="tab-btn" data-act="tab" data-tab="ct">Contracts</button>
         <button class="tab-btn" data-act="tab" data-tab="equip">Equipment</button>
+        <button class="tab-btn" data-act="tab" data-tab="acc">Accessories</button>
         <button class="tab-btn" data-act="tab" data-tab="set">Settings</button>
       </nav>
       <span class="sync" id="sync"></span>
@@ -345,6 +355,7 @@ table.cal tr.grp > *{border-top:2px solid #cfd8e6}
     <section id="tab-sales" hidden></section>
     <section id="tab-ct" hidden></section>
     <section id="tab-equip" hidden></section>
+    <section id="tab-acc" hidden></section>
     <section id="tab-set" hidden></section>
   </main>
 </div>
@@ -423,6 +434,7 @@ function migrate(d){
     });
   });
   if(!Array.isArray(d.expenses)) d.expenses = [];
+  if(!Array.isArray(d.accessories)) d.accessories = [];
   /* one-time additions of new gear (added once; never re-added if you later remove it) */
   if(!Array.isArray(d.seeded)) d.seeded = [];
   if(!d.seeded.includes('pocket4p')){
@@ -555,7 +567,7 @@ function showTab(t){
   render();
 }
 function render(){
-  ({dash:renderDash, cal:renderCal, book:renderBook, sales:renderSales, ct:renderContracts, equip:renderEquip, set:renderSet})[curTab]();
+  ({dash:renderDash, cal:renderCal, book:renderBook, sales:renderSales, ct:renderContracts, equip:renderEquip, acc:renderAcc, set:renderSet})[curTab]();
 }
 
 /* =========================================================
@@ -1482,6 +1494,143 @@ function delCam(){
 }
 
 /* =========================================================
+   ACCESSORIES  (counted by quantity, not booked per unit)
+   good: null means not counted yet. cam: '' means shared.
+========================================================= */
+const ACC_CATS = ['Memory card','Card reader','Battery & charging','Audio','Tripod & mount','Lens & filter','Lighting','Case & bag','Strap & protection','Other'];
+/* the inclusions listed on the website, without the cameras themselves */
+const ACC_STARTER = {
+  pocket3: ['DJI Mic','Battery Handle','Handle with 1/4 Thread','DJI Mini Tripod','DJI Wide-Angle Lens','128GB SD Card','2-in-1 USB / Type-C Card Reader','Charging Cable','Hard Case','Delivery Bag'],
+  pocket4: ['DJI Mic','Gimbal Clamp','Battery Handle','Handle with 1/4 Thread','DJI Mini Tripod','DJI Wide-Angle Lens','128GB SD Card','Fill Light','2-in-1 USB / Type-C Card Reader','Charging Cable','Hard Case','Delivery Bag'],
+  pocket4p: ['Osmo Pocket 4 Fill Light','Osmo Pocket 4 Handle with 1/4-inch Thread','USB-C to USB-C PD Cable (USB 3.1)','DJI Wrist Strap','Osmo Pocket Pro Portable Carrying Pouch','DJI Mic Mini 2 Transmitter','DJI Mic Mini 2 Transmitter Charging Cable','DJI Mic Mini 2 Windscreen','DJI Mic Mini 2 Magnetic Front Cover','DJI Mic Mini 2 Magnetic Clip','DJI Mic 3 Magnet','Osmo FrameTap (Remote Controller)','Osmo FrameTap Magnetic Charging Cable','Osmo Mini Tripod','Osmo Pocket Pro Carrying Bag','128GB SD Card'],
+  xt30: ['Battery','2-in-1 SD Card Reader','128GB SanDisk SD Card','Andoer Mini Tripod','Camera Neck Strap','Camera Bag','Half Leather Case','Wiper for Maintenance'],
+  g7x: ['Battery','Charger with Adapter','2-in-1 Card Reader','128GB Memory Card','Camera Bag','Carrying Bag','Silicone Case','Tripod'],
+  goultra: ['Silicone Case','Lens Guard','Safety Cord','128GB SD Card','Magnetic Easy Clip','Magnet Lace','Quick Release Mount','Mini 2-in-1 Tripod','Pivot Stand','Hard Case','SD Card Reader'],
+  nano: ['Osmo Nano Vision Dock','Magnetic Hat Clip','Magnetic Lanyard','Protective Case','USB-C Charger','Magnetic Ball Joint Adapter Mount','Hard Case','Silicone Lens Cover'],
+  tamron: ['Delivery Bag','Wiper','ND Filter'],
+  x4: ['Invisible Selfie Stick (120cm)','Removable Lens Guard','Hard Case','Battery','Charger','Pouch','Thermo Cover','128GB SD Card','Delivery Bag']
+};
+function guessAccCat(n){
+  const t = [[/reader/i,1],[/sd card|memory card/i,0],[/lens guard|lens cover|lanyard|lace|strap|cord|thermo/i,8],[/case|bag|pouch/i,7],[/battery handle|charg|cable|^battery/i,2],[/\bmic\b/i,3],[/light/i,6],[/lens|filter/i,5],[/tripod|mount|clip|clamp|stand|stick|thread/i,4]].find(([re]) => re.test(n));
+  return ACC_CATS[t ? t[1] : 9];
+}
+let af = {q:'', cam:'all', st:'all'};
+const accN = v => Math.max(0, Math.floor(Number(v) || 0));
+const accCam = a => a.cam && cam(a.cam) ? a.cam : '';          /* a deleted camera falls back to shared */
+function accStatus(a){
+  if(a.good === null || a.good === undefined) return {k:'pending', id:'count', label:'Not counted'};
+  if(a.good === 0) return {k:'overdue', id:'none', label:'None left'};
+  if(a.good <= accN(a.min) && accN(a.min) > 0) return {k:'reserved', id:'low', label:'Low stock'};
+  return {k:'available', id:'ok', label:'OK'};
+}
+function renderAcc(){
+  $('#tab-acc').innerHTML = `
+  <div class="page-head">
+    <div><h2>Accessories</h2><p>Count of every accessory you own, per camera. Includes pieces that are out with renters.</p></div>
+    <div class="actions"><button class="btn ghost" data-act="exportAccCSV">Export CSV</button><button class="btn ghost" data-act="accStarter">Add website inclusions</button><button class="btn" data-act="newAcc">+ Add accessory</button></div>
+  </div>
+  <div class="kpis" id="aKpis"></div>
+  <div class="filters">
+    <input id="aq" placeholder="Search accessory" aria-label="Search accessory" value="${esc(af.q)}">
+    <select id="ac" aria-label="Camera"><option value="all">All cameras</option><option value="" ${af.cam===''?'selected':''}>Shared / any camera</option>${db.cameras.map(c => `<option value="${esc(c.id)}" ${af.cam===c.id?'selected':''}>${esc(c.short)}</option>`).join('')}</select>
+    <select id="ast" aria-label="Stock status">${[['all','All stock'],['count','Not counted'],['low','Low stock'],['none','None left'],['bad','Has damaged or lost']].map(([v,l]) => `<option value="${v}" ${af.st===v?'selected':''}>${l}</option>`).join('')}</select>
+  </div>
+  <div class="card"><div class="tbl-wrap" id="aTable"></div></div>`;
+  $('#aq').addEventListener('input', e => { af.q = e.target.value; drawAcc(); });
+  $('#ac').addEventListener('change', e => { af.cam = e.target.value; drawAcc(); });
+  $('#ast').addEventListener('change', e => { af.st = e.target.value; drawAcc(); });
+  drawAcc();
+}
+function drawAcc(){
+  const all = db.accessories, sum = k => all.reduce((n,a) => n + accN(a[k]), 0);
+  const st = id => all.filter(a => accStatus(a).id === id).length;
+  $('#aKpis').innerHTML = `
+    <div class="kpi"><small>Usable pieces</small><strong>${sum('good')}</strong><span>across ${all.length} accessor${all.length === 1 ? 'y' : 'ies'}</span></div>
+    <div class="kpi"><small>Need restock</small><strong>${st('low') + st('none')}</strong><span>${st('none')} with none left</span></div>
+    <div class="kpi"><small>Damaged / lost</small><strong>${sum('damaged')} / ${sum('lost')}</strong><span>pieces</span></div>
+    <div class="kpi"><small>Not counted yet</small><strong>${st('count')}</strong><span>set a quantity</span></div>`;
+  const q = af.q.trim().toLowerCase();
+  const list = all.filter(a => (af.cam === 'all' || accCam(a) === af.cam)
+    && (af.st === 'all' || (af.st === 'bad' ? accN(a.damaged) + accN(a.lost) > 0 : accStatus(a).id === af.st))
+    && (!q || (a.name + ' ' + a.cat + ' ' + (a.note || '')).toLowerCase().includes(q)));
+  const groups = [...db.cameras.map(c => [c.id, c.short]), ['', 'Shared / any camera']]
+    .map(([id, label]) => ({label, rows: list.filter(a => accCam(a) === id).sort((a,b) => a.name.localeCompare(b.name))})).filter(g => g.rows.length);
+  $('#aTable').innerHTML = groups.length ? `
+  <table class="tbl"><thead><tr><th>Accessory</th><th>Usable</th><th class="num">Damaged</th><th class="num">Lost</th><th>Status</th><th></th></tr></thead><tbody>
+  ${groups.map(g => `<tr class="acc-grp"><td colspan="6">${esc(g.label)}</td></tr>` + g.rows.map(a => {
+    const s = accStatus(a), n = esc(a.name);
+    return `<tr><td><b>${n}</b><small>${esc(a.cat)}${a.note ? ' · ' + esc(a.note) : ''}</small></td>
+    <td><span class="step"><button data-act="accMinus" data-id="${esc(a.id)}" aria-label="One less ${n}" ${accN(a.good) ? '' : 'disabled'}>−</button><b>${s.id === 'count' ? '—' : accN(a.good)}</b><button data-act="accPlus" data-id="${esc(a.id)}" aria-label="One more ${n}">+</button></span></td>
+    <td class="num">${accN(a.damaged) || '—'}</td><td class="num">${accN(a.lost) || '—'}</td>
+    <td><span class="pill ${s.k}">${s.label}</span></td>
+    <td class="num"><button class="btn sm ghost" data-act="editAcc" data-id="${esc(a.id)}">Edit</button></td></tr>`; }).join('')).join('')}
+  </tbody></table>` : `<div class="empty">${all.length ? 'No accessories match.' : 'No accessories yet. “Add website inclusions” lists everything from your website, then you just set the quantities. Or add them one by one.'}</div>`;
+}
+function stepAcc(id, n){
+  const a = db.accessories.find(x => x.id === id); if(!a) return;
+  a.good = Math.max(0, accN(a.good) + n);
+  save(); drawAcc();
+  const b = [...document.querySelectorAll(`#aTable [data-act="${n > 0 ? 'accPlus' : 'accMinus'}"]`)].find(x => x.dataset.id === id);
+  if(b) b.focus({preventScroll:true});
+}
+let editingAcc = null;
+function openAcc(id){
+  const a = id ? db.accessories.find(x => x.id === id) : {name:'', cat:ACC_CATS[0], cam: af.cam === 'all' ? '' : af.cam, good:1, damaged:0, lost:0, min:0, note:''};
+  if(!a) return;
+  editingAcc = id || null;
+  const num = (k, l) => `<div class="field"><label for="a_${k}">${l}</label><input type="number" min="0" step="1" id="a_${k}" value="${a[k] ?? ''}"></div>`;
+  openModal(`
+  <h3>${id ? 'Edit accessory' : 'Add accessory'}</h3>
+  <div class="field"><label for="a_name">Name</label><input id="a_name" value="${esc(a.name)}" placeholder="e.g. 128GB SD Card"></div>
+  <div class="row2">
+    <div class="field"><label for="a_cam">For which camera</label><select id="a_cam"><option value="">Shared / any camera</option>${db.cameras.map(c => `<option value="${esc(c.id)}" ${a.cam===c.id?'selected':''}>${esc(c.short)}</option>`).join('')}</select></div>
+    <div class="field"><label for="a_cat">Category</label><select id="a_cat">${ACC_CATS.map(c => `<option ${a.cat===c?'selected':''}>${esc(c)}</option>`).join('')}</select></div>
+  </div>
+  <div class="row3">${num('good','Usable')}${num('damaged','Damaged')}${num('lost','Lost')}</div>
+  <div class="field"><label for="a_min">Low stock alert at</label><input type="number" min="0" step="1" id="a_min" value="${accN(a.min)}"></div>
+  <div class="field"><label for="a_note">Notes</label><textarea id="a_note" placeholder="Brand, condition, which renter lost it">${esc(a.note)}</textarea></div>
+  <div class="info">When a piece breaks or goes missing, lower “Usable” and raise “Damaged” or “Lost”. Shows “Low stock” once usable pieces reach the alert number. Use 0 for no alert.</div>
+  <div class="modal-actions">
+    ${id ? '<button class="btn danger" data-act="delAcc">Delete</button>' : ''}
+    <span class="spacer"></span>
+    <button class="btn ghost" data-act="closeModal">Cancel</button>
+    <button class="btn" data-act="saveAcc">Save accessory</button>
+  </div>`);
+}
+function saveAcc(){
+  const name = $('#a_name').value.trim(), g = $('#a_good').value.trim();
+  if(!name) return toast('Enter the accessory name.');
+  const o = {name, cam: $('#a_cam').value, cat: $('#a_cat').value, good: g === '' ? null : accN(g), damaged: accN($('#a_damaged').value), lost: accN($('#a_lost').value), min: accN($('#a_min').value), note: $('#a_note').value.trim()};
+  const cur = editingAcc && db.accessories.find(x => x.id === editingAcc);
+  if(cur) Object.assign(cur, o); else db.accessories.push({id: 'a' + uid(), ...o});
+  save(); closeModal(); render(); toast('Accessory saved.');
+}
+function delAcc(){
+  if(!editingAcc || !confirm('Delete this accessory from the inventory?')) return;
+  db.accessories = db.accessories.filter(x => x.id !== editingAcc);
+  save(); closeModal(); render(); toast('Accessory deleted.');
+}
+function accStarter(){
+  const add = [];
+  Object.entries(ACC_STARTER).forEach(([id, names]) => {
+    const c = cam(id) || (id === 'pocket4p' && db.cameras.find(x => /pocket\s*4\s*p/i.test(x.name + ' ' + x.short)));
+    if(!c) return;
+    names.forEach(name => {
+      if(!db.accessories.some(a => a.cam === c.id && a.name.trim().toLowerCase() === name.toLowerCase()))
+        add.push({id: 'a' + uid(), name, cam: c.id, cat: guessAccCat(name), good: null, damaged: 0, lost: 0, min: 0, note: ''});
+    });
+  });
+  if(!add.length) return toast('All website inclusions are already listed.');
+  if(!confirm(`Add ${add.length} accessories from your website inclusions? Quantities stay blank until you count them.`)) return;
+  db.accessories.push(...add); save(); render(); toast(`Added ${add.length} accessories. Set the quantities next.`);
+}
+function exportAccCSV(){
+  if(!db.accessories.length) return toast('No accessories to export yet.');
+  csvDownload('snapgear-accessories-' + today() + '.csv', [['Accessory','Camera','Category','Usable','Damaged','Lost','Low stock alert','Status','Notes'],
+    ...db.accessories.map(a => [a.name, accCam(a) ? cam(a.cam).short : 'Shared', a.cat, a.good ?? '', accN(a.damaged), accN(a.lost), accN(a.min), accStatus(a).label, a.note || ''])]);
+}
+
+/* =========================================================
    SETTINGS
 ========================================================= */
 function renderSet(){
@@ -1534,7 +1683,7 @@ function renderSet(){
   readFile($('#importFile'), d => {
     if(!confirm('Replace current cameras and bookings with this backup?')) return;
     const m = migrate({cameras: d.cameras, bookings: d.bookings, expenses: d.expenses || []});
-    db.cameras = m.cameras; db.bookings = m.bookings; db.expenses = m.expenses; save(); render(); toast('Backup restored.');
+    db.cameras = m.cameras; db.bookings = m.bookings; db.expenses = m.expenses; if(Array.isArray(d.accessories)) db.accessories = d.accessories; save(); render(); toast('Backup restored.');
   });
   readFile($('#mergeFile'), d => {
     const m = migrate({cameras: d.cameras, bookings: d.bookings});
@@ -1542,6 +1691,7 @@ function renderSet(){
     m.bookings.forEach(b => { if(!have.has(b.id)){ db.bookings.push(b); add++; } });
     m.cameras.forEach(c => { if(!cam(c.id)) db.cameras.push(c); });
     (d.expenses || []).forEach(x => { if(!db.expenses.some(e => e.id === x.id)) db.expenses.push(x); });
+    (d.accessories || []).forEach(x => { if(!db.accessories.some(a => a.id === x.id)) db.accessories.push(x); });
     save(); render(); toast(`Merged ${add} new booking${add === 1 ? '' : 's'}.`);
   });
 }
@@ -1594,7 +1744,7 @@ function setLoginBusy(busy, msg){
 function cacheLocal(){ try{ localStorage.setItem(KEY, JSON.stringify(db)); }catch(e){} }
 function cloudWrite(){
   setSync('Saving…','busy');
-  const payload = JSON.parse(JSON.stringify({cameras: db.cameras, bookings: db.bookings, expenses: db.expenses, seeded: db.seeded, updatedAt: Date.now(), updatedBy: cloudEmail}));
+  const payload = JSON.parse(JSON.stringify({cameras: db.cameras, bookings: db.bookings, expenses: db.expenses, accessories: db.accessories, seeded: db.seeded, updatedAt: Date.now(), updatedBy: cloudEmail}));
   fbDoc.set(payload).then(() => setSync('Synced','ok')).catch(e => { setSync('Not synced','bad'); toast('Could not save to the cloud (' + (e.code || 'error') + ').'); });
 }
 function cloudBoot(){
@@ -1628,10 +1778,14 @@ function startSync(){
         const have = new Set((d.bookings || []).map(b => b.id));
         extra = db.bookings.filter(b => !have.has(b.id));
       }
-      const camsBefore = d.cameras.length; db.cameras = d.cameras; db.bookings = d.bookings || []; db.expenses = d.expenses || []; db.seeded = d.seeded || []; migrate(db);
+      const camsBefore = d.cameras.length; db.cameras = d.cameras; db.bookings = d.bookings || []; db.expenses = d.expenses || []; db.seeded = d.seeded || [];
+      /* a tab still running the older admin page saves without accessories: keep ours and put them back */
+      const accDropped = !Array.isArray(d.accessories) && db.accessories.length > 0;
+      if(!accDropped) db.accessories = d.accessories || [];
+      migrate(db);
       if(first) localStorage.setItem(JOINED,'1');
       cacheLocal();
-      if(db.cameras.length !== camsBefore) save();      /* a new camera was added by an update: store it in the cloud */
+      if(db.cameras.length !== camsBefore || accDropped) save();      /* a new camera was added by an update: store it in the cloud */
       if(first && extra.length && confirm(`This device has ${extra.length} booking${extra.length === 1 ? '' : 's'} that ${extra.length === 1 ? 'isn’t' : 'aren’t'} in the cloud yet. Add ${extra.length === 1 ? 'it' : 'them'} now?`)){
         db.bookings.push(...extra); save();
       }
@@ -1852,6 +2006,8 @@ const actions = {
     save(); render(); toast('Marked as returned.');
   },
   newCam: () => openCam(null), editCam: el => openCam(el.dataset.id), saveCam, delCam,
+  newAcc: () => openAcc(null), editAcc: el => openAcc(el.dataset.id), saveAcc, delAcc, accStarter, exportAccCSV,
+  accPlus: el => stepAcc(el.dataset.id, 1), accMinus: el => stepAcc(el.dataset.id, -1),
   addUnit: () => { syncUnits(); editUnits.push({id:null, label:'Unit ' + (editUnits.length + 1), status:'active'}); drawUnits(); },
   rmUnit: el => {
     syncUnits();
@@ -1869,7 +2025,7 @@ const actions = {
   copyForm: () => copyText(DELIVERY_FORM, 'Delivery form link copied.'),
   copyRecv: el => copyText(receivedText(db.bookings.find(x => x.id === el.dataset.id))),
   copyMsg: el => copyText(reminderText(db.bookings.find(x => x.id === el.dataset.id))),
-  exportJSON: () => download('snapgear-backup-' + today() + '.json', JSON.stringify({cameras: db.cameras, bookings: db.bookings, expenses: db.expenses}, null, 2), 'application/json'),
+  exportJSON: () => download('snapgear-backup-' + today() + '.json', JSON.stringify({cameras: db.cameras, bookings: db.bookings, expenses: db.expenses, accessories: db.accessories}, null, 2), 'application/json'),
   importPick: () => $('#importFile').click(),
   mergePick: () => $('#mergeFile').click(),
   sampleData,
